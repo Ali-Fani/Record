@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines, Check, ChevronDown, CircleHelp, Copy, Download, FileAudio2, FolderCheck, FolderOpen, FolderSync, FolderX,
-  Headphones, Mic, Moon, Pause, Play, Radio, Share2, ShieldCheck, Smartphone, Sparkles, Square, Sun, Waves,
+  AudioLines, Check, CircleHelp, Copy, Download, FileAudio2, FolderCheck, FolderOpen, FolderSync, FolderX,
+  Headphones, Mic, Moon, Pause, Play, Scissors, Share2, ShieldCheck, Smartphone, Sparkles, Square, Sun, Waves,
   Settings2, Trash2, Upload, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import VoiceEditorModal, { type EditedClipResult } from "@/components/VoiceEditorModal";
 import { useTheme } from "@/contexts/ThemeContext";
 import { appendLevelSample, calculateRms, HISTOGRAM_SAMPLE_COUNT, HISTOGRAM_SAMPLE_INTERVAL_MS } from "@/lib/audio-levels";
 import {
@@ -84,7 +85,7 @@ function dateLabel(timestamp: number) {
   return date.toLocaleDateString("fa-IR", { month: "short", day: "numeric" }) + ` · ${date.toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" })}`;
 }
 function makeName(clip: Clip) {
-  const ext = clip.mime.includes("ogg") ? "ogg" : clip.mime.includes("mp4") ? "m4a" : "webm";
+  const ext = clip.mime.includes("ogg") ? "ogg" : clip.mime.includes("mp4") ? "m4a" : clip.mime.includes("wav") ? "wav" : "webm";
   return `${clip.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().replace(/\s+/g, "-") || "یادداشت-صوتی"}.${ext}`;
 }
 
@@ -101,6 +102,7 @@ export default function Home() {
   const [playing, setPlaying] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<any>(null);
   const [shareClip, setShareClip] = useState<Clip | null>(null);
+  const [editingClip, setEditingClip] = useState<Clip | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
   const [noiseEngine, setNoiseEngine] = useState<NoiseEngine>(initialAudioPrefs.engine);
@@ -217,22 +219,54 @@ export default function Home() {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
     }
+    const w = bounds.width;
+    const h = bounds.height;
+    const midY = h / 2;
+    const isDark = document.documentElement.classList.contains("dark");
+
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    context.clearRect(0, 0, bounds.width, bounds.height);
+    context.clearRect(0, 0, w, h);
+
+    // Subtle precision center axis
+    context.strokeStyle = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.09)";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(0, midY);
+    context.lineTo(w, midY);
+    context.stroke();
+
     const bars = HISTOGRAM_SAMPLE_COUNT;
-    const gap = bounds.width < 400 ? 2 : 4;
-    const barWidth = Math.max(1, (bounds.width - gap * (bars - 1)) / bars);
-    const colors = ["#40c7a4", "#70cdb5", "#a79bff", "#ff987b", "#ffc94f"];
+    const gap = w < 400 ? 2 : 3.5;
+    const barWidth = Math.max(1.5, (w - gap * (bars - 1)) / bars);
     const visibleLevels = levels?.slice(-bars) ?? null;
     const firstLevelIndex = visibleLevels ? bars - visibleLevels.length : 0;
+
+    const inkColor = isDark ? "#e4e4e7" : "#27272a";
+    const mutedColor = isDark ? "#3f434d" : "#cbc6bc";
+    const signalColor = isDark ? "#e85447" : "#d9483b";
+
     for (let i = 0; i < bars; i++) {
       const levelIndex = i - firstLevelIndex;
       const hasLevel = visibleLevels !== null && levelIndex >= 0;
-      const level = hasLevel ? visibleLevels[levelIndex] : levels ? 0 : 0.08 + Math.abs(Math.sin(i * 0.58)) * 0.16;
-      const height = Math.max(levels ? 2 : 4, Math.min(bounds.height * 0.86, 3 + level * bounds.height * 1.25));
-      const y = (bounds.height - height) / 2;
-      context.fillStyle = colors[Math.floor((i / bars) * colors.length)];
-      context.globalAlpha = levels ? hasLevel ? 0.68 + Math.min(level * 0.3, 0.3) : 0.12 : 0.72;
+      const level = hasLevel ? visibleLevels[levelIndex] : 0;
+      const isRecent = hasLevel && i >= bars - 4;
+      const isHot = hasLevel && level > 0.58;
+
+      if (!levels) {
+        // Calm standby calibration ticks — never pretends idle preview is live mic input
+        const tickH = i % 6 === 0 ? 10 : 4;
+        context.fillStyle = mutedColor;
+        context.globalAlpha = i % 6 === 0 ? 0.65 : 0.42;
+        context.beginPath();
+        context.roundRect(i * (barWidth + gap), midY - tickH / 2, barWidth, tickH, barWidth / 2);
+        context.fill();
+        continue;
+      }
+
+      const height = Math.max(3, Math.min(h * 0.84, 3 + level * h * 1.18));
+      const y = (h - height) / 2;
+      context.fillStyle = !hasLevel ? mutedColor : isHot || isRecent ? signalColor : inkColor;
+      context.globalAlpha = !hasLevel ? 0.22 : isHot || isRecent ? 0.92 : 0.72 + Math.min(level * 0.25, 0.25);
       context.beginPath();
       context.roundRect(i * (barWidth + gap), y, barWidth, height, barWidth / 2);
       context.fill();
@@ -244,6 +278,10 @@ export default function Home() {
     if (mode === "ready") {
       waveLevelsRef.current = [];
       drawLevelHistogram(null);
+      return;
+    }
+    if (mode === "paused") {
+      drawLevelHistogram(waveLevelsRef.current);
       return;
     }
     if (mode !== "recording" || !analyserRef.current) return;
@@ -276,7 +314,7 @@ export default function Home() {
       if (animationFrameRef.current !== null) window.cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     };
-  }, [mode, drawLevelHistogram]);
+  }, [mode, theme, drawLevelHistogram]);
 
   const chooseLocalFolder = async () => {
     if (!folderSupported) return;
@@ -596,6 +634,77 @@ export default function Home() {
     if (playing === clip.id) { audioRef.current?.pause(); setPlaying(null); }
     toast.success("ضبط از این دستگاه حذف شد");
   };
+  const handleSaveEditedClip = async (result: EditedClipResult) => {
+    if (!editingClip) return;
+    if (playing === editingClip.id) {
+      audioRef.current?.pause();
+      setPlaying(null);
+    }
+
+    const nextClip: Clip =
+      result.mode === "copy"
+        ? {
+            id: crypto.randomUUID(),
+            title: result.title,
+            createdAt: Date.now(),
+            duration: result.duration,
+            mime: result.mime,
+            blob: result.blob,
+          }
+        : {
+            ...editingClip,
+            title: result.title,
+            duration: result.duration,
+            mime: result.mime,
+            blob: result.blob,
+            savedFileName: undefined,
+          };
+
+    if (result.mode === "replace") {
+      const oldUrl = objectUrls.current.get(editingClip.id);
+      if (oldUrl) {
+        URL.revokeObjectURL(oldUrl);
+        objectUrls.current.delete(editingClip.id);
+      }
+    }
+
+    let savedFolderName: string | null = null;
+    const activeFolder = folderHandleRef.current;
+    if (activeFolder && autoSaveToFolderRef.current) {
+      const perm = await queryFolderPermission(activeFolder);
+      setFolderPermission(perm);
+      if (perm === "granted") {
+        try {
+          nextClip.savedFileName = await writeClipToFolder(activeFolder, nextClip);
+          savedFolderName = activeFolder.name;
+        } catch {
+          // Keep edited clip saved in IndexedDB even if folder write fails
+        }
+      }
+    }
+
+    try {
+      await saveClip(nextClip);
+      await refresh();
+      if (savedFolderName) {
+        toast.success(
+          result.mode === "copy"
+            ? `نسخهٔ ویرایش‌شده ساخته شد و در پوشهٔ «${savedFolderName}» ذخیره شد`
+            : `ضبط ویرایش شد و در پوشهٔ «${savedFolderName}» ذخیره شد`
+        );
+      } else {
+        toast.success(result.mode === "copy" ? "نسخهٔ ویرایش‌شده ذخیره شد" : "تغییرات روی ضبط ذخیره شد");
+      }
+    } catch {
+      setClips((current) =>
+        result.mode === "copy"
+          ? [nextClip, ...current]
+          : current.map((item) => (item.id === nextClip.id ? nextClip : item))
+      );
+      toast.warning("ویرایش برای این نشست ذخیره شد؛ برای نگهداری دائمی آن را دانلود کنید.");
+    }
+  };
+
   const play = (clip: Clip) => {
     if (playing === clip.id) { audioRef.current?.pause(); setPlaying(null); return; }
     if (!audioRef.current) return;
@@ -645,158 +754,278 @@ export default function Home() {
     toggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
   };
 
+  const activeFilterSummary = useMemo(() => {
+    if (!neuralSupported) return "فیلتر داخلی مرورگر";
+    if (activeEngine === "deepfilternet" && mode !== "ready") {
+      return voiceGate !== "off" ? "DeepFilterNet3 · حذف صدای دورتر" : "DeepFilterNet3 فعال";
+    }
+    if (activeEngine === "rnnoise" && mode !== "ready") return "RNNoise فعال";
+    if (noiseEngine === "deepfilternet") {
+      if (engineLoadState === "loading") return "در حال آماده‌سازی DeepFilterNet3...";
+      return voiceGate !== "off" ? "DeepFilterNet3 · Noise Gate" : "DeepFilterNet3";
+    }
+    if (noiseEngine === "rnnoise") return "RNNoise";
+    return "حذف نویز هوشمند: خاموش";
+  }, [neuralSupported, activeEngine, mode, voiceGate, noiseEngine, engineLoadState]);
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#top" aria-label="صفحهٔ اصلی ویس‌نوت"><span className="brand-mark"><AudioLines size={21} strokeWidth={2.2} /></span><span>ویس<span className="brand-light">‌نوت</span></span></a>
-        <div className="top-actions">
-          {installEvent && <button className="install-button" onClick={() => void install()}><Smartphone size={15} /> نصب برنامه</button>}
-          {isInstalled && <span className="installed-pill"><Check size={13} /> نصب‌شده</span>}
-          {toggleTheme && (
+        <div className="topbar-inner">
+          <a className="brand" href="#top" aria-label="صفحهٔ اصلی ویس‌نوت">
+            <span className="brand-mark"><AudioLines size={18} strokeWidth={2.3} /></span>
+            <span className="brand-word">ویس‌نوت</span>
+          </a>
+
+          <div className="top-actions">
+            {installEvent && (
+              <button type="button" className="topbar-chip" onClick={() => void install()}>
+                <Smartphone size={14} />
+                <span>نصب</span>
+              </button>
+            )}
+            {isInstalled && (
+              <span className="installed-pill"><Check size={13} /> نصب‌شده</span>
+            )}
+            {toggleTheme && (
+              <button
+                type="button"
+                className={`theme-toggle-btn ${theme === "dark" ? "is-dark" : ""}`}
+                title={theme === "dark" ? "حالت روشن" : "حالت تاریک"}
+                aria-label={theme === "dark" ? "تغییر به حالت روشن" : "تغییر به حالت تاریک"}
+                aria-pressed={theme === "dark"}
+                onClick={handleThemeToggle}
+              >
+                <span className="theme-track-decor" aria-hidden="true">
+                  <i className="theme-star star-1" />
+                  <i className="theme-star star-2" />
+                  <i className="theme-cloud" />
+                </span>
+                <span className="theme-thumb" aria-hidden="true">
+                  <span className="theme-icon theme-icon-sun"><Sun size={14} strokeWidth={2.3} /></span>
+                  <span className="theme-icon theme-icon-moon"><Moon size={13} strokeWidth={2.3} /></span>
+                </span>
+              </button>
+            )}
             <button
               type="button"
-              className={`theme-toggle-btn ${theme === "dark" ? "is-dark" : ""}`}
-              title={theme === "dark" ? "تغییر به حالت روشن" : "تغییر به حالت تاریک"}
-              aria-label={theme === "dark" ? "تغییر به حالت روشن" : "تغییر به حالت تاریک"}
-              aria-pressed={theme === "dark"}
-              onClick={handleThemeToggle}
+              className="topbar-chip settings-trigger"
+              title="تنظیمات ضبط و فیلترها"
+              aria-label="باز کردن تنظیمات ضبط"
+              onClick={() => setSettingsOpen(true)}
             >
-              <span className="theme-track-decor" aria-hidden="true">
-                <i className="theme-star star-1" />
-                <i className="theme-star star-2" />
-                <i className="theme-cloud" />
-              </span>
-              <span className="theme-thumb" aria-hidden="true">
-                <span className="theme-icon theme-icon-sun"><Sun size={15} strokeWidth={2.4} /></span>
-                <span className="theme-icon theme-icon-moon"><Moon size={14} strokeWidth={2.4} /></span>
-              </span>
+              <Settings2 size={15} />
+              <span className="topbar-chip-label">تنظیمات</span>
             </button>
-          )}
-          <button className="help-button settings-trigger" title="تنظیمات ضبط" aria-label="باز کردن تنظیمات ضبط" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
-          <button className="help-button" title="ضبط‌ها روی دستگاه شما می‌مانند" aria-label="اطلاعات حریم خصوصی" onClick={() => toast("ضبط‌های شما روی همین دستگاه می‌مانند. چیزی بارگذاری نمی‌شود مگر اینکه خودتان گزینهٔ اشتراک‌گذاری را انتخاب کنید.")}><CircleHelp size={19} /></button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="اطلاعات حریم خصوصی"
+              aria-label="اطلاعات حریم خصوصی"
+              onClick={() => toast("ضبط‌های شما روی همین دستگاه می‌مانند. هیچ فایلی به سرور ارسال نمی‌شود.")}
+            >
+              <CircleHelp size={17} />
+            </button>
+          </div>
         </div>
       </header>
 
       <main id="top" className="main-content">
         <section className="recorder-section" aria-label="ضبط‌صوت">
-          <div className="eyebrow"><span className={`status-dot ${mode === "recording" ? "is-live" : ""}`} />{mode === "recording" ? "صدات داره ضبط می‌شه!" : mode === "paused" ? "یه مکث کوچولو" : "استودیوی کوچولوی تو"}</div>
-          <h1>{mode === "recording" ? "صدات داره می‌درخشه!" : mode === "paused" ? "یه نفس تازه کن!" : "یه خاطره بساز!"}</h1>
-          <p className="lede">حرف بزن، بخند، آواز بخون؛ صدات همین‌جا پیش خودت می‌مونه.</p>
-
           <div className={`recorder-card ${mode === "recording" ? "recording-card" : ""}`}>
-            <div className="timer-row"><span className="timer-label">{mode === "ready" ? "آماده‌ای؟" : mode === "paused" ? "استراحت کوتاه" : "داریم ضبط می‌کنیم"}</span><span className="timer">{timeLabel(seconds)}</span></div>
-            <div className={`waveform ${mode === "recording" ? "wave-active" : ""} ${mode === "paused" ? "wave-paused" : ""}`} role="img" aria-label={mode === "recording" ? liveGraphAvailable ? "نمودار میله‌ای بلندی صدای چند ثانیهٔ اخیر" : "ضبط در حال انجام است؛ نمایش زنده در این مرورگر در دسترس نیست" : mode === "paused" ? "نمودار شدت صدا هنگام مکث ثابت است" : "پیش‌نمایش نمودار؛ پس از شروع ضبط شدت صدا نمایش داده می‌شود"}>
+            <div className="deck-head">
+              <div className="deck-status">
+                <span className={`status-dot ${mode === "recording" ? "is-live" : mode === "paused" ? "is-paused" : ""}`} />
+                <span className="deck-status-text">
+                  {mode === "recording" ? "در حال ضبط" : mode === "paused" ? "مکث موقت" : "آمادهٔ ضبط"}
+                </span>
+              </div>
+              {neuralSupported && (
+                <button
+                  type="button"
+                  className={`deck-filter-chip ${noiseEngine !== "off" ? "is-on" : ""}`}
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="تنظیمات حذف نویز هوشمند"
+                >
+                  <Sparkles size={12} />
+                  <span>{activeFilterSummary}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="deck-clock-row">
+              <span className="timer" dir="ltr">{timeLabel(seconds)}</span>
+              <span className="deck-format-meta" dir="ltr">OGG OPUS · 48 kHz · MONO</span>
+            </div>
+
+            <div
+              className={`waveform ${mode === "recording" ? "wave-active" : ""} ${mode === "paused" ? "wave-paused" : ""}`}
+              role="img"
+              aria-label={mode === "recording" ? liveGraphAvailable ? "نمودار میله‌ای بلندی صدای چند ثانیهٔ اخیر" : "ضبط در حال انجام است؛ نمایش زنده در این مرورگر در دسترس نیست" : mode === "paused" ? "نمودار شدت صدا هنگام مکث ثابت است" : "وضعیت آمادهٔ ضبط"}
+            >
               <canvas className="waveform-canvas" ref={waveCanvasRef} aria-hidden="true" />
             </div>
-            <div className="record-controls">
-              {mode === "ready" ? <button className="record-button" disabled={starting} onClick={() => void start()} aria-label="شروع ضبط"><span><Mic size={26} fill="currentColor" /></span></button> : <>
-                <button className="secondary-control" onClick={pause} aria-label={mode === "paused" ? "ادامهٔ ضبط" : "مکث ضبط"}>{mode === "paused" ? <Play size={20} fill="currentColor" /> : <Pause size={20} fill="currentColor" />}</button>
-                <button className="record-button stop-record" onClick={stop} aria-label="پایان و ذخیرهٔ ضبط"><span><Square size={20} fill="currentColor" /></span></button>
-                <span className="control-spacer" />
-              </>}
+
+            <div className="deck-controls-bar">
+              <div className="record-controls">
+                {mode === "ready" ? (
+                  <button
+                    type="button"
+                    className="record-button"
+                    disabled={starting}
+                    onClick={() => void start()}
+                    aria-label="شروع ضبط"
+                  >
+                    <span><Mic size={24} strokeWidth={2.2} /></span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary-control"
+                      onClick={pause}
+                      aria-label={mode === "paused" ? "ادامهٔ ضبط" : "مکث ضبط"}
+                      title={mode === "paused" ? "ادامه" : "مکث"}
+                    >
+                      {mode === "paused" ? <Play size={18} fill="currentColor" /> : <Pause size={18} fill="currentColor" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="record-button stop-record"
+                      onClick={stop}
+                      aria-label="پایان و ذخیرهٔ ضبط"
+                      title="پایان و ذخیره"
+                    >
+                      <span><Square size={18} fill="currentColor" /></span>
+                    </button>
+                    <span className="control-spacer" aria-hidden="true" />
+                  </>
+                )}
+              </div>
+
+              <p className="record-hint">
+                {mode === "ready"
+                  ? "برای شروع ضبط دکمه را بزنید — فایل به‌صورت محلی ذخیره می‌شود."
+                  : mode === "paused"
+                    ? "ضبط متوقف است؛ برای ادامه دکمهٔ پخش یا برای ذخیره دکمهٔ پایان را بزنید."
+                    : liveGraphAvailable
+                      ? "سطح ورودی زنده (۱۱ ثانیهٔ اخیر)"
+                      : "ضبط فعال است (نمایشگر زنده در این مرورگر در دسترس نیست)."}
+              </p>
             </div>
-            <p className="record-hint">{mode === "ready" ? "با شروع ضبط، میله‌ها بلندی صدات رو نشون می‌دن!" : mode === "paused" ? "نمودار ثابت می‌مونه؛ هر وقت خواستی ادامه بده" : liveGraphAvailable ? "هر میله میانگین بلندی صدا در ۰٫۱۵ ثانیه است؛ حدود ۱۱ ثانیهٔ اخیر دیده می‌شود." : "ضبط فعاله؛ نمایش زنده در این مرورگر پشتیبانی نمی‌شه."}</p>
-            {neuralSupported && (
-              <button
-                type="button"
-                className={`rnnoise-pill ${noiseEngine !== "off" ? "is-on" : ""} ${activeEngine !== "off" && mode === "recording" ? "is-live" : ""}`}
-                onClick={() => setSettingsOpen(true)}
-                aria-label="تنظیمات حذف نویز هوشمند"
-              >
-                <Sparkles size={13} />
-                <span>
-                  {activeEngine === "deepfilternet" && mode !== "ready"
-                    ? voiceGate !== "off"
-                      ? "DeepFilterNet3 + فیلتر صدای دورتر فعال"
-                      : "حذف نویز قوی DeepFilterNet3 فعال"
-                    : activeEngine === "rnnoise" && mode !== "ready"
-                      ? "حذف نویز سبک RNNoise فعال"
-                      : noiseEngine === "deepfilternet"
-                        ? engineLoadState === "loading"
-                          ? "در حال آماده‌سازی فیلتر قوی DeepFilterNet3..."
-                          : voiceGate !== "off"
-                            ? "فیلتر قوی DeepFilterNet3 + حذف صدای دورتر"
-                            : "فیلتر قوی DeepFilterNet3: روشن"
-                        : noiseEngine === "rnnoise"
-                          ? "فیلتر سبک RNNoise: روشن"
-                          : "حذف نویز هوشمند: خاموش"}
-                </span>
-              </button>
-            )}
           </div>
-          <div className="privacy-note"><span className="privacy-lock">●</span> خصوصی به‌صورت پیش‌فرض <span className="privacy-divider">·</span> هیچ فایلی خودکار بارگذاری نمی‌شود</div>
         </section>
 
         <div className="studio-secondary">
           <section className="library-section" aria-label="ضبط‌های ذخیره‌شدهٔ شما">
             <div className="section-heading">
-              <div><div className="eyebrow muted-eyebrow">روی همین دستگاه</div><h2>ضبط‌های شما <span className="count">{clips.length}</span></h2></div>
+              <div className="section-heading-title">
+                <h2>ضبط‌ها</h2>
+                <span className="count">{new Intl.NumberFormat("fa-IR").format(clips.length)}</span>
+              </div>
               {folderHandle ? (
                 <button
                   type="button"
-                  className={`local-badge folder-badge ${folderPermission === "granted" ? "is-connected" : "needs-perm"}`}
+                  className={`folder-badge ${folderPermission === "granted" ? "is-connected" : "needs-perm"}`}
                   onClick={() => (folderPermission === "granted" ? setSettingsOpen(true) : void reauthorizeFolder())}
                   title={folderPermission === "granted" ? `پوشهٔ متصل: ${folderHandle.name}` : "برای ذخیرهٔ مستقیم، دسترسی پوشه را تأیید کنید"}
                 >
-                  <FolderCheck size={13} />
-                  <span>{folderPermission === "granted" ? `پوشه: ${folderHandle.name}` : `تأیید پوشه: ${folderHandle.name}`}</span>
+                  <FolderCheck size={14} />
+                  <span>{folderPermission === "granted" ? folderHandle.name : `تأیید: ${folderHandle.name}`}</span>
                 </button>
               ) : folderSupported ? (
                 <button
                   type="button"
-                  className="local-badge folder-badge"
+                  className="folder-badge"
                   onClick={() => void chooseLocalFolder()}
                   title="انتخاب پوشه روی دستگاه برای ذخیرهٔ مستقیم ضبط‌ها"
                 >
-                  <FolderOpen size={13} />
-                  <span>اتصال پوشهٔ دستگاه</span>
+                  <FolderOpen size={14} />
+                  <span>اتصال پوشه</span>
                 </button>
               ) : (
                 <span className="local-badge"><Smartphone size={13} /> حافظهٔ محلی</span>
               )}
             </div>
-            {clips.length === 0 ? <div className="empty-state"><span className="empty-icon"><Headphones size={22} /></span><div><strong>ضبط‌های شما اینجا نمایش داده می‌شوند</strong><p>چیزی را که می‌خواهید به خاطر بسپارید ضبط کنید و هر وقت خواستید به اشتراک بگذارید.</p></div></div> : <div className="clip-list">{clips.map((clip) => <article className="clip-row" key={clip.id}>
-              <button className={`play-button ${playing === clip.id ? "is-playing" : ""}`} aria-label={playing === clip.id ? "مکث پخش" : `پخش ${clip.title}`} onClick={() => play(clip)}>{playing === clip.id ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button>
-              <div className="clip-info">
-                <strong>{clip.title}</strong>
-                <span>
-                  {dateLabel(clip.createdAt)} <i>·</i> {timeLabel(clip.duration)}
-                  {clip.savedFileName && <> <i>·</i> <em className="saved-folder-tag"><FolderCheck size={11} /> در پوشه</em></>}
-                </span>
+
+            {clips.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-icon"><Headphones size={20} strokeWidth={1.9} /></span>
+                <div>
+                  <strong>هنوز ضبطی ثبت نشده است</strong>
+                  <p>پس از پایان هر ضبط، فایل صوتی اینجا برای پخش، برش و اشتراک‌گذاری آماده می‌شود.</p>
+                </div>
               </div>
-              <div className="clip-actions">
-                {folderHandle && !clip.savedFileName && (
-                  <button
-                    disabled={savingToFolder}
-                    onClick={() => void saveSingleClipToFolder(clip)}
-                    aria-label={`ذخیرهٔ ${clip.title} در پوشهٔ ${folderHandle.name}`}
-                    title={`ذخیره در پوشهٔ ${folderHandle.name}`}
-                  >
-                    <FolderSync size={16} />
-                  </button>
-                )}
-                <button onClick={() => void shareNative(clip)} aria-label={`اشتراک‌گذاری ${clip.title}`} title="اشتراک‌گذاری ضبط"><Share2 size={17} /></button>
-                <button onClick={() => download(clip)} aria-label={`دانلود ${clip.title}`} title="دانلود فایل صوتی"><Download size={17} /></button>
-                <button className="delete-action" onClick={() => void remove(clip)} aria-label={`حذف ${clip.title}`} title="حذف ضبط"><Trash2 size={16} /></button>
+            ) : (
+              <div className="clip-list">
+                {clips.map((clip) => (
+                  <article className={`clip-row ${playing === clip.id ? "is-active-clip" : ""}`} key={clip.id}>
+                    <button
+                      type="button"
+                      className={`play-button ${playing === clip.id ? "is-playing" : ""}`}
+                      aria-label={playing === clip.id ? "مکث پخش" : `پخش ${clip.title}`}
+                      onClick={() => play(clip)}
+                    >
+                      {playing === clip.id ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+                    </button>
+                    <div className="clip-info">
+                      <strong>{clip.title}</strong>
+                      <span className="clip-meta-row">
+                        <bdi>{dateLabel(clip.createdAt)}</bdi>
+                        <i>·</i>
+                        <bdi dir="ltr">{timeLabel(clip.duration)}</bdi>
+                        {clip.savedFileName && <em className="saved-folder-tag"><FolderCheck size={11} /> در پوشه</em>}
+                      </span>
+                    </div>
+                    <div className="clip-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (playing === clip.id) {
+                            audioRef.current?.pause();
+                            setPlaying(null);
+                          }
+                          setEditingClip(clip);
+                        }}
+                        aria-label={`ویرایش ${clip.title}`}
+                        title="برش و ویرایش صدا"
+                      >
+                        <Scissors size={16} />
+                      </button>
+                      {folderHandle && !clip.savedFileName && (
+                        <button
+                          type="button"
+                          disabled={savingToFolder}
+                          onClick={() => void saveSingleClipToFolder(clip)}
+                          aria-label={`ذخیرهٔ ${clip.title} در پوشهٔ ${folderHandle.name}`}
+                          title={`ذخیره در پوشهٔ ${folderHandle.name}`}
+                        >
+                          <FolderSync size={16} />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => void shareNative(clip)} aria-label={`اشتراک‌گذاری ${clip.title}`} title="اشتراک‌گذاری"><Share2 size={16} /></button>
+                      <button type="button" onClick={() => download(clip)} aria-label={`دانلود ${clip.title}`} title="دانلود فایل"><Download size={16} /></button>
+                      <button type="button" className="delete-action" onClick={() => void remove(clip)} aria-label={`حذف ${clip.title}`} title="حذف"><Trash2 size={15} /></button>
+                    </div>
+                  </article>
+                ))}
               </div>
-            </article>)}</div>}
+            )}
+
             <div className="library-footer">
-              <span><FileAudio2 size={14} /> در این مرورگر و روی همین دستگاه ذخیره شده</span>
+              <span><FileAudio2 size={13} /> ذخیرهٔ محلی روی همین دستگاه</span>
               {folderHandle && clips.some((c) => !c.savedFileName) ? (
                 <button type="button" className="footer-sync-btn" disabled={savingToFolder} onClick={() => void saveUnsavedClipsToFolder()}>
                   <FolderSync size={13} />
                   <span>{savingToFolder ? "در حال ذخیره..." : "ذخیرهٔ همه در پوشه"}</span>
                 </button>
               ) : (
-                <span>برای تهیهٔ نسخهٔ پشتیبان دانلود کنید</span>
+                <span>بدون آپلود ابری</span>
               )}
             </div>
           </section>
-          <section className="share-tip"><span className="share-tip-icon"><Radio size={18} /></span><div><strong>به روش دلخواهتان بفرستید</strong><p>از منوی اشتراک‌گذاری گوشی یا تبلت فایل صوتی را بفرستید؛ یا آن را دانلود و در گفتگوی دلخواهتان پیوست کنید.</p></div><ChevronDown className="share-tip-arrow" size={17} /></section>
         </div>
       </main>
-
-      <footer className="footer"><span>یادداشت صوتی، فقط برای شما</span><span>برای نگه‌داشتن · آسان برای فرستادن</span></footer>
       <audio ref={audioRef} onEnded={() => setPlaying(null)} onPause={() => setPlaying(null)} hidden />
 
       {settingsOpen && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }} role="presentation">
@@ -1069,6 +1298,14 @@ export default function Home() {
           </div>
         </section>
       </div>}
+
+      {editingClip && (
+        <VoiceEditorModal
+          clip={editingClip}
+          onClose={() => setEditingClip(null)}
+          onSave={handleSaveEditedClip}
+        />
+      )}
 
       {shareClip && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShareClip(null); }} role="presentation"><section className="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
         <div className="modal-top"><span className="modal-icon"><Share2 size={19} /></span><button className="modal-close" onClick={() => setShareClip(null)} aria-label="بستن گزینه‌های اشتراک‌گذاری"><X size={20} /></button></div>

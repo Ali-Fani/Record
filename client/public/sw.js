@@ -1,5 +1,5 @@
-const CACHE = "voicenote-shell-v4";
-const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/fonts/Vazirmatn[wght].woff2"];
+const CACHE = "voicenote-shell-v5";
+const SHELL = ["./", "./manifest.webmanifest", "./icon.svg", "./fonts/Vazirmatn[wght].woff2"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -15,5 +15,5 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE).then((cache) => cache.put(request, copy));
     }
     return response;
-  }).catch(async () => (await caches.match(request)) || (request.mode === "navigate" ? (await caches.match("/")) : Response.error())));
+  }).catch(async () => (await caches.match(request)) || (request.mode === "navigate" ? (await caches.match("./")) : Response.error())));
 });

@@ -380,14 +380,27 @@ function hasOpusHeadMagic(buf: Uint8Array): boolean {
 }
 
 /**
- * Losslessly remux WebM Opus bytes into an RFC 7845 Ogg Opus byte stream.
- * Returns null if the input does not contain valid Opus packets.
+ * Mux raw Opus packets directly into an RFC 7845 Ogg Opus byte stream.
+ * Used both by the WebM->Ogg remuxer and by the WebCodecs Opus voice editor.
  */
-export function remuxWebmOpusBytesToOgg(webmBytes: Uint8Array, serialNumber = 0x564e4f54): Uint8Array | null {
-  const { opusHead: extractedHead, packets } = demuxWebmOpus(webmBytes);
+export function muxOpusPacketsToOgg(
+  packets: readonly Uint8Array[],
+  options?: {
+    opusHead?: Uint8Array | null;
+    channels?: number;
+    preSkip?: number;
+    inputSampleRate?: number;
+    serialNumber?: number;
+  }
+): Uint8Array | null {
   if (packets.length === 0) return null;
 
-  const opusHead = extractedHead && hasOpusHeadMagic(extractedHead) ? extractedHead : buildDefaultOpusHead(1, 312, 48000);
+  const serialNumber = options?.serialNumber ?? 0x564e4f54;
+  const extractedHead = options?.opusHead;
+  const opusHead =
+    extractedHead && hasOpusHeadMagic(extractedHead)
+      ? extractedHead
+      : buildDefaultOpusHead(options?.channels ?? 1, options?.preSkip ?? 312, options?.inputSampleRate ?? 48000);
   const preSkip = new DataView(opusHead.buffer, opusHead.byteOffset, opusHead.byteLength).getUint16(10, true);
   const opusTags = buildCleanVoiceOpusTags("VoiceNote");
 
@@ -468,6 +481,15 @@ export function remuxWebmOpusBytesToOgg(webmBytes: Uint8Array, serialNumber = 0x
     offset += page.length;
   }
   return output;
+}
+
+/**
+ * Losslessly remux WebM Opus bytes into an RFC 7845 Ogg Opus byte stream.
+ * Returns null if the input does not contain valid Opus packets.
+ */
+export function remuxWebmOpusBytesToOgg(webmBytes: Uint8Array, serialNumber = 0x564e4f54): Uint8Array | null {
+  const { opusHead, packets } = demuxWebmOpus(webmBytes);
+  return muxOpusPacketsToOgg(packets, { opusHead, serialNumber });
 }
 
 /**

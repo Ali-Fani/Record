@@ -181,7 +181,13 @@ export function buildSafeRecordingFileName(clip: { title: string; createdAt: num
     .replace(/\s+/g, "-")
     .slice(0, 48);
   const stem = cleanTitle ? `${cleanTitle}_${stamp}` : `voicenote_${stamp}`;
-  const extension = clip.mime.includes("mp4") ? "m4a" : clip.mime.includes("ogg") ? "ogg" : "webm";
+  const extension = clip.mime.includes("mp4")
+    ? "m4a"
+    : clip.mime.includes("ogg")
+      ? "ogg"
+      : clip.mime.includes("wav")
+        ? "wav"
+        : "webm";
   return { stem, extension };
 }
 

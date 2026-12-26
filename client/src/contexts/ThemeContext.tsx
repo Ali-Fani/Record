@@ -25,9 +25,9 @@ interface ThemeProviderProps {
 }
 
 const THEME_STORAGE_KEY = "voicenote:theme";
-const LIGHT_THEME_COLOR = "#fff8ed";
-const DARK_THEME_COLOR = "#131622";
-const TRANSITION_DURATION_MS = 680;
+const LIGHT_THEME_COLOR = "#f4f2ec";
+const DARK_THEME_COLOR = "#111214";
+const TRANSITION_DURATION_MS = 640;
 
 function applyThemeToDom(theme: Theme) {
   const root = document.documentElement;
@@ -137,14 +137,14 @@ export function ThemeProvider({
 
           const filter = toDark
             ? [
-                "drop-shadow(0 0 26px rgba(167, 155, 255, 0.7))",
-                "drop-shadow(0 0 34px rgba(84, 216, 182, 0.45))",
-                "drop-shadow(0 0 0px rgba(84, 216, 182, 0))",
+                "drop-shadow(0 0 22px rgba(255, 255, 255, 0.22))",
+                "drop-shadow(0 0 26px rgba(232, 84, 71, 0.24))",
+                "drop-shadow(0 0 0px rgba(0, 0, 0, 0))",
               ]
             : [
-                "drop-shadow(0 0 0px rgba(255, 215, 106, 0))",
-                "drop-shadow(0 0 34px rgba(255, 215, 106, 0.65))",
-                "drop-shadow(0 0 24px rgba(255, 186, 110, 0.75))",
+                "drop-shadow(0 0 0px rgba(0, 0, 0, 0))",
+                "drop-shadow(0 0 24px rgba(244, 242, 236, 0.45))",
+                "drop-shadow(0 0 18px rgba(217, 72, 59, 0.22))",
               ];
 
           root.animate(

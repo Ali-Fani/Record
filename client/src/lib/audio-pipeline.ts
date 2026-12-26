@@ -7,8 +7,9 @@ import voiceGateWorkletUrl from "./voice-gate.worklet.js?url";
 export const NEURAL_SAMPLE_RATE = 48000;
 export const RNNOISE_MAX_CHANNELS = 2;
 export const HIGHPASS_CUTOFF_HZ = 85;
-export const DEEPFILTER_WORKLET_URL = "/deepfilternet/voiceClarity.worklet.js";
-export const DEEPFILTER_WASM_URL = "/deepfilternet/denoise_voice_core_bg.wasm";
+const BASE_URL = (import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/");
+export const DEEPFILTER_WORKLET_URL = `${BASE_URL}deepfilternet/voiceClarity.worklet.js`;
+export const DEEPFILTER_WASM_URL = `${BASE_URL}deepfilternet/denoise_voice_core_bg.wasm`;
 
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d] as const;
 const PREFS_STORAGE_KEY = "voicenote:audio-filters:v2";
