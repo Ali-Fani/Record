@@ -172,6 +172,7 @@ function vitePluginPublicPlatformConfig(): Plugin {
 function vitePluginDeepFilterAssets(): Plugin {
   const require = createRequire(import.meta.url);
   const pkgDir = path.dirname(require.resolve("denoise-voice-clarity/package.json"));
+  const ortDistDir = path.dirname(require.resolve("onnxruntime-web/wasm"));
   const files = [
     {
       route: "/deepfilternet/voiceClarity.worklet.js",
@@ -180,9 +181,27 @@ function vitePluginDeepFilterAssets(): Plugin {
       contentType: "application/javascript; charset=utf-8",
     },
     {
+      route: "/deepfilternet/denoise_voice_core.js",
+      outFile: "deepfilternet/denoise_voice_core.js",
+      sourcePath: path.join(pkgDir, "dist", "wasm", "denoise_voice_core.js"),
+      contentType: "application/javascript; charset=utf-8",
+    },
+    {
       route: "/deepfilternet/denoise_voice_core_bg.wasm",
       outFile: "deepfilternet/denoise_voice_core_bg.wasm",
       sourcePath: path.join(pkgDir, "dist", "wasm", "denoise_voice_core_bg.wasm"),
+      contentType: "application/wasm",
+    },
+    {
+      route: "/ort/ort-wasm-simd-threaded.mjs",
+      outFile: "ort/ort-wasm-simd-threaded.mjs",
+      sourcePath: path.join(ortDistDir, "ort-wasm-simd-threaded.mjs"),
+      contentType: "application/javascript; charset=utf-8",
+    },
+    {
+      route: "/ort/ort-wasm-simd-threaded.wasm",
+      outFile: "ort/ort-wasm-simd-threaded.wasm",
+      sourcePath: path.join(ortDistDir, "ort-wasm-simd-threaded.wasm"),
       contentType: "application/wasm",
     },
   ];
@@ -220,7 +239,63 @@ function vitePluginDeepFilterAssets(): Plugin {
   };
 }
 
+function getAppBuildVersion(isBuild: boolean): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf-8")) as {
+      version?: string;
+    };
+    const baseVer = pkg.version || "1.0.0";
+    if (!isBuild) {
+      return `${baseVer}-dev`;
+    }
+    const stamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 12);
+    return `${baseVer}-${stamp}`;
+  } catch {
+    return "1.0.0";
+  }
+}
+
+function vitePluginPwaVersion(): Plugin {
+  const placeholder = "__VOICENOTE_BUILD_VERSION__";
+  let buildVersion = getAppBuildVersion(false);
+  return {
+    name: "voicenote-pwa-version",
+    config(_userConfig, env) {
+      buildVersion = getAppBuildVersion(env.command === "build");
+      return {
+        define: {
+          __APP_VERSION__: JSON.stringify(buildVersion),
+        },
+      };
+    },
+    configureServer(server) {
+      server.middlewares.use("/sw.js", (req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") return next();
+        const swPath = path.join(PROJECT_ROOT, "client", "public", "sw.js");
+        if (!fs.existsSync(swPath)) return next();
+        const content = fs.readFileSync(swPath, "utf-8").replaceAll(placeholder, buildVersion);
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        if (req.method === "HEAD") {
+          res.end();
+          return;
+        }
+        res.end(content);
+      });
+    },
+    closeBundle() {
+      const builtSwPath = path.join(PROJECT_ROOT, "dist", "public", "sw.js");
+      if (!fs.existsSync(builtSwPath)) return;
+      const content = fs.readFileSync(builtSwPath, "utf-8");
+      if (content.includes(placeholder)) {
+        fs.writeFileSync(builtSwPath, content.replaceAll(placeholder, buildVersion), "utf-8");
+      }
+    },
+  };
+}
+
 const plugins = [
+  vitePluginPwaVersion(),
   vitePluginPublicPlatformConfig(),
   vitePluginDeepFilterAssets(),
   react(),

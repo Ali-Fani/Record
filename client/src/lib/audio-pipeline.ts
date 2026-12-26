@@ -2,6 +2,7 @@ import { loadRnnoise, RnnoiseWorkletNode } from "@sapphi-red/web-noise-suppresso
 import rnnoiseWorkletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
 import rnnoiseWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import rnnoiseSimdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
+import { downloadModelToCache, loadCachedModel } from "./model-store";
 import voiceGateWorkletUrl from "./voice-gate.worklet.js?url";
 
 export const NEURAL_SAMPLE_RATE = 48000;
@@ -192,24 +193,29 @@ let cachedDeepFilterModulePromise: Promise<WebAssembly.Module> | null = null;
 let cachedRnnoiseWasmPromise: Promise<ArrayBuffer> | null = null;
 const preloadedUrls = new Set<string>();
 
-/** Fetch and compile the DeepFilterNet3 WebAssembly module (cached across recordings). */
+/** Fetch and compile the DeepFilterNet3 WebAssembly module (reusing permanent Cache Storage). */
 export async function getDeepFilterWasmModule(): Promise<WebAssembly.Module> {
   if (!cachedDeepFilterModulePromise) {
-    cachedDeepFilterModulePromise = fetch(DEEPFILTER_WASM_URL)
-      .then(async (response) => {
+    cachedDeepFilterModulePromise = (async () => {
+      const cached = await loadCachedModel("deepfilternet3");
+      if (cached && isValidWasmBinary(cached)) {
+        return WebAssembly.compile(cached);
+      }
+      const buffer = await downloadModelToCache("deepfilternet3").catch(async () => {
+        const response = await fetch(DEEPFILTER_WASM_URL);
         if (!response.ok) {
           throw new Error(`Failed to fetch DeepFilterNet3 WASM (${response.status})`);
         }
-        const buffer = await response.arrayBuffer();
-        if (!isValidWasmBinary(buffer)) {
-          throw new Error("Loaded DeepFilterNet3 asset is not a valid WebAssembly binary");
-        }
-        return WebAssembly.compile(buffer);
-      })
-      .catch((error) => {
-        cachedDeepFilterModulePromise = null;
-        throw error;
+        return response.arrayBuffer();
       });
+      if (!isValidWasmBinary(buffer)) {
+        throw new Error("Loaded DeepFilterNet3 asset is not a valid WebAssembly binary");
+      }
+      return WebAssembly.compile(buffer);
+    })().catch((error) => {
+      cachedDeepFilterModulePromise = null;
+      throw error;
+    });
   }
   return cachedDeepFilterModulePromise;
 }
