@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AudioLines, Check, CircleHelp, Copy, Download, FileAudio2, FolderCheck, FolderOpen, FolderSync, FolderX,
-  Headphones, Mic, Moon, Pause, Play, Scissors, Share2, ShieldCheck, Smartphone, Sparkles, Square, Sun, Waves,
+  Headphones, Loader2, Mic, Moon, Pause, Play, RefreshCw, Scissors, Share2, ShieldCheck, Smartphone, Sparkles, Square, Sun, Waves,
   Settings2, Trash2, Upload, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import LocalAiModelsCard from "@/components/LocalAiModelsCard";
+import { PwaInstallModal, PwaUpdateModal } from "@/components/PwaModals";
 import VoiceEditorModal, { type EditedClipResult } from "@/components/VoiceEditorModal";
 import { useTheme } from "@/contexts/ThemeContext";
 import { appendLevelSample, calculateRms, HISTOGRAM_SAMPLE_COUNT, HISTOGRAM_SAMPLE_INTERVAL_MS } from "@/lib/audio-levels";
@@ -34,6 +36,7 @@ import {
   type FolderPermissionState,
 } from "@/lib/local-folder";
 import { optimizeRecordingForVoiceNote } from "@/lib/ogg-opus-remux";
+import { usePwaLifecycle } from "@/lib/pwa";
 
 type Clip = { id: string; title: string; createdAt: number; duration: number; mime: string; blob: Blob; savedFileName?: string };
 type Mode = "ready" | "recording" | "paused";
@@ -100,11 +103,13 @@ export default function Home() {
   const [seconds, setSeconds] = useState(0);
   const [clips, setClips] = useState<Clip[]>([]);
   const [playing, setPlaying] = useState<string | null>(null);
-  const [installEvent, setInstallEvent] = useState<any>(null);
   const [shareClip, setShareClip] = useState<Clip | null>(null);
   const [editingClip, setEditingClip] = useState<Clip | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const pwa = usePwaLifecycle({
+    isRecordingActive: mode !== "ready",
+    onInstalled: () => toast.success("ویس‌نوت روی دستگاه نصب شد"),
+  });
   const [noiseEngine, setNoiseEngine] = useState<NoiseEngine>(initialAudioPrefs.engine);
   const [deepFilterStrength, setDeepFilterStrength] = useState<DeepFilterStrength>(initialAudioPrefs.deepFilterStrength);
   const [voiceGate, setVoiceGate] = useState<VoiceGateMode>(initialAudioPrefs.voiceGate);
@@ -150,14 +155,7 @@ export default function Home() {
     }
     const supported = navigator.mediaDevices?.getSupportedConstraints?.();
     setSupportedAudioFilters({ noiseSuppression: supported?.noiseSuppression ?? false, echoCancellation: supported?.echoCancellation ?? false });
-    const onInstall = (event: Event) => { event.preventDefault(); setInstallEvent(event); };
-    const onInstalled = () => { setIsInstalled(true); setInstallEvent(null); toast.success("ویس‌نوت به صفحهٔ اصلی اضافه شد"); };
-    window.addEventListener("beforeinstallprompt", onInstall);
-    window.addEventListener("appinstalled", onInstalled);
-    setIsInstalled(window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone === true);
     return () => {
-      window.removeEventListener("beforeinstallprompt", onInstall);
-      window.removeEventListener("appinstalled", onInstalled);
       if (animationFrameRef.current !== null) window.cancelAnimationFrame(animationFrameRef.current);
       pipelineRef.current?.cleanup();
       pipelineRef.current = null;
@@ -741,11 +739,22 @@ export default function Home() {
     try { await navigator.clipboard.writeText(`${shareClip?.title ?? "یادداشت صوتی"} — فایل صوتی روی دستگاه من ذخیره شده است.`); toast.success("متن کپی شد. فایل صوتی دانلودشده را در گفتگو پیوست کنید."); }
     catch { toast.error("دسترسی به کلیپ‌بورد در این مرورگر ممکن نیست."); }
   };
-  const install = async () => {
-    if (!installEvent) return;
-    await installEvent.prompt();
-    const choice = await installEvent.userChoice;
-    if (choice?.outcome === "accepted") setInstallEvent(null);
+  const handlePwaInstall = async () => {
+    const outcome = await pwa.triggerNativeInstall();
+    if (outcome === "dismissed") {
+      toast.info("هر زمان خواستید می‌توانید از دکمهٔ «نصب» در نوار بالا برنامه را نصب کنید.");
+    }
+  };
+
+  const handleManualUpdateCheck = async () => {
+    const outcome = await pwa.checkForUpdate();
+    if (outcome === "up-to-date") {
+      toast.success("ویس‌نوت روی آخرین نسخه است.");
+    } else if (outcome === "unsupported") {
+      toast.info("بررسی خودکار به‌روزرسانی در نسخهٔ منتشرشده (HTTPS / GitHub Pages) فعال است.");
+    } else if (outcome === "error") {
+      toast.error("بررسی به‌روزرسانی ناموفق بود؛ اتصال اینترنت را بررسی کنید.");
+    }
   };
 
   const handleThemeToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -778,13 +787,29 @@ export default function Home() {
           </a>
 
           <div className="top-actions">
-            {installEvent && (
-              <button type="button" className="topbar-chip" onClick={() => void install()}>
+            {pwa.updateAvailable && (
+              <button
+                type="button"
+                className="topbar-chip pwa-update-chip"
+                onClick={pwa.openUpdateModal}
+                title="نسخهٔ جدید ویس‌نوت آماده است"
+              >
+                <span className="pwa-update-dot" aria-hidden="true" />
+                <RefreshCw size={13} />
+                <span>به‌روزرسانی</span>
+              </button>
+            )}
+            {!pwa.isInstalled ? (
+              <button
+                type="button"
+                className="topbar-chip"
+                onClick={pwa.openInstallModal}
+                title="نصب ویس‌نوت به‌عنوان برنامهٔ مستقل"
+              >
                 <Smartphone size={14} />
                 <span>نصب</span>
               </button>
-            )}
-            {isInstalled && (
+            ) : (
               <span className="installed-pill"><Check size={13} /> نصب‌شده</span>
             )}
             {toggleTheme && (
@@ -1291,6 +1316,51 @@ export default function Home() {
                 </div>
               </div>
             </div>
+
+            <div className="settings-full-row">
+              <LocalAiModelsCard />
+            </div>
+
+            <div className="settings-full-row">
+              <div className="settings-card settings-card-pwa" aria-label="نصب و به‌روزرسانی برنامه">
+                <div className="settings-card-head">
+                  <span className="settings-card-title"><Smartphone size={15} /> برنامه و به‌روزرسانی (PWA)</span>
+                  <span className={`settings-status-badge ${pwa.updateAvailable ? "is-loading" : pwa.isInstalled ? "is-live" : ""}`}>
+                    {pwa.updateAvailable ? "نسخهٔ جدید آماده" : pwa.isInstalled ? "نصب‌شده" : "نسخهٔ وب"}
+                  </span>
+                </div>
+                <div className="pwa-settings-row">
+                  <div className="pwa-settings-meta">
+                    <strong>{pwa.isInstalled ? "اجرای مستقل روی دستگاه فعال است" : "قابل نصب روی دسکتاپ، تبلت و موبایل"}</strong>
+                    <small>v{pwa.appVersion}</small>
+                  </div>
+                  <div className="pwa-settings-actions">
+                    {!pwa.isInstalled && (
+                      <button
+                        type="button"
+                        className="folder-mini-btn is-primary"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          pwa.openInstallModal();
+                        }}
+                      >
+                        <Download size={14} />
+                        <span>نصب برنامه</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="folder-mini-btn"
+                      disabled={pwa.checkingUpdate}
+                      onClick={() => void handleManualUpdateCheck()}
+                    >
+                      {pwa.checkingUpdate ? <Loader2 size={14} className="pwa-spin" /> : <RefreshCw size={14} />}
+                      <span>{pwa.updateAvailable ? "مشاهدهٔ به‌روزرسانی" : pwa.checkingUpdate ? "در حال بررسی..." : "بررسی به‌روزرسانی"}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="settings-footer">
@@ -1306,6 +1376,26 @@ export default function Home() {
           onSave={handleSaveEditedClip}
         />
       )}
+
+      <PwaInstallModal
+        open={pwa.installModalOpen}
+        isInstalled={pwa.isInstalled}
+        canPromptInstall={pwa.canPromptInstall}
+        installing={pwa.installing}
+        platform={pwa.platform}
+        onInstall={handlePwaInstall}
+        onClose={() => pwa.closeInstallModal(true)}
+      />
+
+      <PwaUpdateModal
+        open={pwa.updateModalOpen}
+        appVersion={pwa.appVersion}
+        incomingVersion={pwa.incomingVersion}
+        updating={pwa.updating}
+        isRecordingActive={mode !== "ready"}
+        onApplyUpdate={pwa.applyUpdate}
+        onClose={pwa.closeUpdateModal}
+      />
 
       {shareClip && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShareClip(null); }} role="presentation"><section className="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
         <div className="modal-top"><span className="modal-icon"><Share2 size={19} /></span><button className="modal-close" onClick={() => setShareClip(null)} aria-label="بستن گزینه‌های اشتراک‌گذاری"><X size={20} /></button></div>

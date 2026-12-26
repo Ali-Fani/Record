@@ -3,6 +3,8 @@ import {
   Check,
   ChevronDown,
   CopyPlus,
+  Cpu,
+  Download,
   Flame,
   Megaphone,
   Mic,
@@ -12,6 +14,7 @@ import {
   Scissors,
   SlidersHorizontal,
   Sparkles,
+  UserCheck,
   Volume2,
   Wand2,
   X,
@@ -36,6 +39,21 @@ import {
   type VoiceFilterPresetId,
   type VoiceFilterSettings,
 } from "@/lib/audio-editor";
+import {
+  extractSpeakerEmbedding,
+  loadUserVoiceprint,
+  runNeuralSpeechGate,
+  runOfflineDeepFilterDenoise,
+  runVoiceprintIsolation,
+  saveUserVoiceprint,
+  type StoredVoiceprint,
+} from "@/lib/client-ai";
+import {
+  downloadModelToCache,
+  getAllModelStatuses,
+  type ClientModelId,
+  type ClientModelStatus,
+} from "@/lib/model-store";
 
 export interface EditableClip {
   id: string;
@@ -115,6 +133,11 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(Math.max(clip.duration, MIN_TRIM_DURATION_SEC));
   const [filters, setFilters] = useState<VoiceFilterSettings>(VOICE_FILTER_PRESETS.natural);
+  const [aiCleanedSamples, setAiCleanedSamples] = useState<Float32Array | null>(null);
+  const [aiAppliedTags, setAiAppliedTags] = useState<string[]>([]);
+  const [aiBusyLabel, setAiBusyLabel] = useState<string | null>(null);
+  const [modelStatuses, setModelStatuses] = useState<Record<ClientModelId, ClientModelStatus> | null>(null);
+  const [voiceprint, setVoiceprint] = useState<StoredVoiceprint | null>(() => loadUserVoiceprint());
   const [processedSamples, setProcessedSamples] = useState<Float32Array | null>(null);
   const [zoomToSelection, setZoomToSelection] = useState(false);
   const [showFineTune, setShowFineTune] = useState(false);
@@ -159,6 +182,11 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
     let cancelled = false;
     setDecodeError(null);
     setDecoded(null);
+    setAiCleanedSamples(null);
+    setAiAppliedTags([]);
+    void getAllModelStatuses().then((st) => {
+      if (!cancelled) setModelStatuses(st);
+    });
     void decodeClipToMonoPcm(clip.blob)
       .then((result) => {
         if (cancelled) return;
@@ -191,25 +219,27 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
   const duration = decoded?.duration ?? Math.max(clip.duration, MIN_TRIM_DURATION_SEC);
   const selectedDuration = Math.max(0, endSec - startSec);
   const filtersActive = useMemo(() => hasActiveVoiceFilters(filters), [filters]);
+  const hasAiPass = aiCleanedSamples !== null;
+  const workingSamples = aiCleanedSamples ?? decoded?.samples ?? null;
   const hasAudioEdits = useMemo(() => {
     if (!decoded) return false;
     const trimmed = startSec > 0.05 || endSec < decoded.duration - 0.05;
-    return trimmed || filtersActive;
-  }, [decoded, startSec, endSec, filtersActive]);
+    return trimmed || filtersActive || hasAiPass;
+  }, [decoded, startSec, endSec, filtersActive, hasAiPass]);
 
-  // Live-render the filtered waveform whenever any filter/preset changes so small tweaks are immediately visible!
+  // Live-render the filtered waveform whenever any filter/preset or AI pass changes so small tweaks are immediately visible!
   useEffect(() => {
-    if (!decoded) {
+    if (!decoded || !workingSamples) {
       setProcessedSamples(null);
       return;
     }
     if (!filtersActive) {
-      setProcessedSamples(decoded.samples);
+      setProcessedSamples(workingSamples);
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void renderEditedVoicePcm(decoded.samples, decoded.sampleRate, {
+      void renderEditedVoicePcm(workingSamples, decoded.sampleRate, {
         startSec: 0,
         endSec: decoded.duration,
         filters,
@@ -219,14 +249,14 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
           if (!cancelled) setProcessedSamples(rendered);
         })
         .catch(() => {
-          if (!cancelled) setProcessedSamples(decoded.samples);
+          if (!cancelled) setProcessedSamples(workingSamples);
         });
     }, 55);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [decoded, filters, filtersActive]);
+  }, [decoded, workingSamples, filters, filtersActive]);
 
   // Redraw cleanly if the modal/window resizes
   useEffect(() => {
@@ -349,7 +379,7 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
     const columns = Math.max(96, Math.min(480, Math.floor(w / 2.2)));
     const activeSamples = previewOriginal ? decoded.samples : (processedSamples ?? decoded.samples);
     const activeEnv = computeWaveformEnvelope(activeSamples, decoded.sampleRate, columns, viewStartSec, viewEndSec);
-    const showGhost = filtersActive && !previewOriginal && processedSamples !== null;
+    const showGhost = (filtersActive || hasAiPass) && !previewOriginal && processedSamples !== null;
     const origEnv = showGhost
       ? computeWaveformEnvelope(decoded.samples, decoded.sampleRate, columns, viewStartSec, viewEndSec)
       : null;
@@ -428,8 +458,9 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
     if (!decoded) return;
     stopPreview();
     try {
+      const sourcePcm = bypassFilters ? decoded.samples : (workingSamples ?? decoded.samples);
       const activeFilters = bypassFilters ? VOICE_FILTER_PRESETS.natural : filters;
-      const processed = await renderEditedVoicePcm(decoded.samples, decoded.sampleRate, {
+      const processed = await renderEditedVoicePcm(sourcePcm, decoded.sampleRate, {
         startSec,
         endSec,
         filters: activeFilters,
@@ -542,12 +573,140 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
     toast.success("سکوت ابتدا و انتهای ضبط برش خورد");
   };
 
+  const ensureModelCached = async (id: ClientModelId, label: string): Promise<boolean> => {
+    if (modelStatuses?.[id]?.cached) return true;
+    setAiBusyLabel(`در حال دانلود ${label} (یک‌باره)...`);
+    try {
+      await downloadModelToCache(id, ({ percent }) => {
+        setAiBusyLabel(`در حال دانلود ${label} (${new Intl.NumberFormat("fa-IR").format(percent)}٪)...`);
+      });
+      setModelStatuses(await getAllModelStatuses());
+      return true;
+    } catch {
+      toast.error(`دانلود مدل ${label} ناموفق بود. اتصال اینترنت را بررسی کنید.`);
+      return false;
+    }
+  };
+
+  const handleRunDeepFilterPass = async () => {
+    if (!decoded || aiBusyLabel) return;
+    stopPreview();
+    try {
+      const ok = await ensureModelCached("deepfilternet3", "DeepFilterNet3");
+      if (!ok) return;
+      setAiBusyLabel("در حال پاکسازی عمیق نویز با DeepFilterNet3...");
+      const base = workingSamples ?? decoded.samples;
+      const cleaned = await runOfflineDeepFilterDenoise(base, decoded.sampleRate, {
+        attenuationLimitDb: 100,
+        presenceGainDb: 2,
+      });
+      setAiCleanedSamples(cleaned);
+      setAiAppliedTags((prev) => (prev.includes("DeepFilterNet3") ? prev : [...prev, "DeepFilterNet3"]));
+      setPreviewOriginal(false);
+      toast.success("پاکسازی عمیق DeepFilterNet3 روی این ضبط اعمال شد");
+    } catch {
+      toast.error("اجرای DeepFilterNet3 ناموفق بود.");
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleRunSileroGate = async () => {
+    if (!decoded || aiBusyLabel) return;
+    stopPreview();
+    try {
+      const ok = await ensureModelCached("silero-vad", "Silero VAD");
+      if (!ok) return;
+      setAiBusyLabel("در حال تحلیل گفتار با Silero VAD...");
+      const base = workingSamples ?? decoded.samples;
+      const result = await runNeuralSpeechGate(base, decoded.sampleRate);
+      if (result.segments.length === 0) {
+        toast.warning("گفتار واضحی برای فیلتر شناسایی نشد؛ صدا بدون تغییر ماند.");
+        return;
+      }
+      setAiCleanedSamples(result.samples);
+      setAiAppliedTags((prev) => (prev.includes("Silero VAD") ? prev : [...prev, "Silero VAD"]));
+      setPreviewOriginal(false);
+      toast.success(
+        `بخش‌های غیرگفتاری حذف شدند (${new Intl.NumberFormat("fa-IR").format(result.segments.length)} بخش گفتار حفظ شد)`
+      );
+    } catch {
+      toast.error("اجرای مدل تشخیص گفتار ناموفق بود.");
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleEnrollFromSelection = async () => {
+    if (!decoded || aiBusyLabel) return;
+    stopPreview();
+    try {
+      const ok = await ensureModelCached("campplus-sv", "CAM++");
+      if (!ok) return;
+      const s = Math.max(0, Math.floor(startSec * decoded.sampleRate));
+      const e = Math.min(decoded.samples.length, Math.ceil(endSec * decoded.sampleRate));
+      const slice = decoded.samples.subarray(s, e);
+      if (slice.length < decoded.sampleRate * 1.5) {
+        toast.error("بخش انتخاب‌شده کوتاه است؛ حداقل ۲ ثانیه از صدای خودتان را انتخاب کنید.");
+        return;
+      }
+      setAiBusyLabel("در حال ساخت اثر صدای شما روی دستگاه...");
+      const emb = await extractSpeakerEmbedding(slice, decoded.sampleRate);
+      const stored: StoredVoiceprint = {
+        embedding: Array.from(emb),
+        createdAt: Date.now(),
+        durationSec: slice.length / decoded.sampleRate,
+      };
+      saveUserVoiceprint(stored);
+      setVoiceprint(stored);
+      toast.success("اثر صدای شما ثبت شد! حالا می‌توانید «فقط صدای من» را بزنید.");
+    } catch {
+      toast.error("ساخت اثر صدا ناموفق بود.");
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
+  const handleRunVoiceprintIsolation = async () => {
+    if (!decoded || aiBusyLabel) return;
+    stopPreview();
+    if (!voiceprint) {
+      toast.info("ابتدا اثر صدای خودتان را در تنظیمات یا از همین بخش ثبت کنید.");
+      return;
+    }
+    try {
+      const ok = await ensureModelCached("campplus-sv", "CAM++");
+      if (!ok) return;
+      setAiBusyLabel("در حال جداسازی صدای شما از دیگران...");
+      const base = workingSamples ?? decoded.samples;
+      const res = await runVoiceprintIsolation(base, decoded.sampleRate, voiceprint.embedding, {
+        threshold: 0.36,
+      });
+      setAiCleanedSamples(res.samples);
+      setAiAppliedTags((prev) => (prev.includes("فقط صدای من") ? prev : [...prev, "فقط صدای من"]));
+      setPreviewOriginal(false);
+      if (res.mutedSegments > 0) {
+        toast.success(
+          `${new Intl.NumberFormat("fa-IR").format(res.mutedSegments)} بخش از صدای افراد دیگر حذف شد`
+        );
+      } else {
+        toast.info("همهٔ بخش‌های گفتار با صدای شما مطابقت داشت.");
+      }
+    } catch {
+      toast.error("اجرای فیلتر «فقط صدای من» ناموفق بود.");
+    } finally {
+      setAiBusyLabel(null);
+    }
+  };
+
   const handleReset = () => {
     if (!decoded) return;
     stopPreview();
     setStartSec(0);
     setEndSec(decoded.duration);
     setFilters(VOICE_FILTER_PRESETS.natural);
+    setAiCleanedSamples(null);
+    setAiAppliedTags([]);
     setPreviewOriginal(false);
     setZoomToSelection(false);
   };
@@ -570,7 +729,7 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
         return;
       }
 
-      const processed = await renderEditedVoicePcm(decoded.samples, decoded.sampleRate, {
+      const processed = await renderEditedVoicePcm(workingSamples ?? decoded.samples, decoded.sampleRate, {
         startSec,
         endSec,
         filters,
@@ -673,7 +832,7 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
                         </span>
                       </>
                     )}
-                    {filtersActive && !previewOriginal && (
+                    {(filtersActive || hasAiPass) && !previewOriginal && (
                       <span className="editor-meter-pill is-ghost-legend">
                         <i /> سایهٔ پس‌زمینه = صدای اصلی
                       </span>
@@ -759,7 +918,7 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
                       <Sparkles size={15} />
                       <span>حذف سکوت ابتدا و انتها</span>
                     </button>
-                    {filtersActive && (
+                    {(filtersActive || hasAiPass) && (
                       <button
                         type="button"
                         className={`editor-tool-btn is-compare ${previewOriginal ? "is-active" : ""}`}
@@ -768,9 +927,9 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
                           setPreviewOriginal(next);
                           if (isPlaying) void startPreview(startSec, next);
                         }}
-                        title="مقایسهٔ صدای اصلی با صدای فیلترشده"
+                        title="مقایسهٔ صدای اصلی با صدای پردازش‌شده"
                       >
-                        <span>{previewOriginal ? "شنیدن با فیلتر" : "مقایسه با اصلی"}</span>
+                        <span>{previewOriginal ? "شنیدن نسخهٔ پردازش‌شده" : "مقایسه با اصلی"}</span>
                       </button>
                     )}
                     <button type="button" className="editor-tool-btn is-subtle" onClick={handleReset} title="بازنشانی همهٔ تغییرات">
@@ -778,6 +937,68 @@ export default function VoiceEditorModal({ clip, onClose, onSave }: VoiceEditorM
                       <span>بازنشانی</span>
                     </button>
                   </div>
+                </div>
+              </div>
+
+              <div className="editor-ai-strip" aria-label="پاکسازی هوش مصنوعی روی دستگاه">
+                <div className="editor-ai-strip-head">
+                  <span className="settings-card-title">
+                    <Cpu size={14} /> پاکسازی هوش مصنوعی اختیاری (۱۰۰٪ روی دستگاه)
+                  </span>
+                  <div className="editor-ai-tags">
+                    {aiBusyLabel && <span className="settings-status-badge is-loading">{aiBusyLabel}</span>}
+                    {!aiBusyLabel && aiAppliedTags.map((tag) => (
+                      <span key={tag} className="settings-status-badge is-live">{tag}</span>
+                    ))}
+                  </div>
+                </div>
+                <div className="editor-ai-actions">
+                  <button
+                    type="button"
+                    className="editor-ai-btn"
+                    disabled={aiBusyLabel !== null}
+                    onClick={() => void handleRunDeepFilterPass()}
+                  >
+                    {modelStatuses?.deepfilternet3?.cached ? <Sparkles size={14} /> : <Download size={14} />}
+                    <span>پاکسازی عمیق DeepFilterNet3</span>
+                    <small>{modelStatuses?.deepfilternet3?.cached ? "روی دستگاه" : "۱۸ MB یک‌باره"}</small>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="editor-ai-btn"
+                    disabled={aiBusyLabel !== null}
+                    onClick={() => void handleRunSileroGate()}
+                  >
+                    {modelStatuses?.["silero-vad"]?.cached ? <Sparkles size={14} /> : <Download size={14} />}
+                    <span>حذف نویز غیرگفتاری (Silero)</span>
+                    <small>{modelStatuses?.["silero-vad"]?.cached ? "روی دستگاه" : "۲٫۲ MB یک‌باره"}</small>
+                  </button>
+
+                  {voiceprint ? (
+                    <button
+                      type="button"
+                      className="editor-ai-btn"
+                      disabled={aiBusyLabel !== null}
+                      onClick={() => void handleRunVoiceprintIsolation()}
+                    >
+                      {modelStatuses?.["campplus-sv"]?.cached ? <UserCheck size={14} /> : <Download size={14} />}
+                      <span>فقط صدای من (حذف دیگران)</span>
+                      <small>{modelStatuses?.["campplus-sv"]?.cached ? "روی دستگاه" : "۸٫۲ MB یک‌باره"}</small>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="editor-ai-btn"
+                      disabled={aiBusyLabel !== null}
+                      onClick={() => void handleEnrollFromSelection()}
+                      title="بخش انتخاب‌شده از صدای خودتان را به‌عنوان اثر صدا ذخیره می‌کند"
+                    >
+                      <UserCheck size={14} />
+                      <span>ثبت این بخش به‌عنوان صدای من</span>
+                      <small>{modelStatuses?.["campplus-sv"]?.cached ? "روی دستگاه" : "۸٫۲ MB یک‌باره"}</small>
+                    </button>
+                  )}
                 </div>
               </div>
 

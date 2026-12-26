@@ -1,1 +1,30 @@
-{"id":"./","lang":"fa","name":"ویس‌نوت — یادداشت صوتی خصوصی","short_name":"ویس‌نوت","description":"یادداشت صوتی ضبط کنید، روی دستگاه خود نگه دارید و هر وقت خواستید بفرستید.","start_url":"./","scope":"./","display":"standalone","orientation":"portrait-primary","background_color":"#f4f2ec","theme_color":"#f4f2ec","categories":["utilities","productivity"],"icons":[{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
+{
+  "id": "./",
+  "lang": "fa",
+  "dir": "rtl",
+  "name": "ویس‌نوت — یادداشت صوتی خصوصی",
+  "short_name": "ویس‌نوت",
+  "description": "یادداشت صوتی ضبط کنید، روی دستگاه خود نگه دارید و هر وقت خواستید بفرستید.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#f4f2ec",
+  "theme_color": "#f4f2ec",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
