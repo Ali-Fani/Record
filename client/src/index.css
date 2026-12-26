@@ -1622,8 +1622,13 @@ html.dark .studio-modal {
   cursor: pointer;
 }
 
-.folder-mini-btn:hover {
+.folder-mini-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
+}
+
+.folder-mini-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .folder-mini-btn.is-primary {
@@ -1710,13 +1715,18 @@ html.dark .studio-modal {
 
 .voiceprint-box {
   margin-top: 12px;
-  padding: 12px;
+  padding: 13px;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  transition: border-color 0.2s ease;
+}
+
+.voiceprint-box.is-enrolling {
+  border-color: color-mix(in srgb, var(--signal) 55%, var(--border-subtle));
 }
 
 .voiceprint-head {
@@ -1740,6 +1750,106 @@ html.dark .studio-modal {
   font-size: 11px;
   line-height: 1.6;
   color: var(--ink-secondary);
+}
+
+.voiceprint-prompt-card {
+  padding: 11px 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.voiceprint-prompt-card.is-live {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--signal-soft) 45%, var(--surface-subtle));
+}
+
+.voiceprint-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 680;
+  color: var(--ink-muted);
+}
+
+.voiceprint-cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.voiceprint-cycle-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.voiceprint-prompt-card blockquote {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.85;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.voiceprint-live-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.voiceprint-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.voiceprint-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--signal);
+  transition: width 0.16s linear;
+}
+
+.voiceprint-live-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.voiceprint-mic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--signal);
+  font-weight: 680;
+}
+
+.voiceprint-mic-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--signal);
+  transition: transform 0.08s ease;
 }
 
 .editor-ai-strip {
