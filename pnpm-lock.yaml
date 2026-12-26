@@ -100,6 +100,9 @@ importers:
       '@radix-ui/react-tooltip':
         specifier: ^1.5.1
         version: 1.5.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@sapphi-red/web-noise-suppressor':
+        specifier: ^0.4.2
+        version: 0.4.2
       '@streamdown/code':
         specifier: ^2.0.1
         version: 2.0.1(react@19.3.1)
@@ -139,6 +142,9 @@ importers:
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
+      denoise-voice-clarity:
+        specifier: ^0.2.2
+        version: 0.2.2
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -1742,6 +1748,9 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
+  '@sapphi-red/web-noise-suppressor@0.4.2':
+    resolution: {integrity: sha512-1JXsxjW3nJpLo4Kndk2IupmSlEFNOC2qvUPKt/U4F65UFoERoBAMJF3RKinmTC2jyCfeHQWkVBO3VZDTfPWDPg==}
+
   '@shikijs/core@4.7.0':
     resolution: {integrity: sha512-LY5M40iN+rAtwBhXewR1b+GegZRdk1wz58uGd8vP1cWcP1IBrCLKA9VcbKIBquiC1lwll18crWKNZkz64ZkEUQ==}
     engines: {node: '>=20'}
@@ -2582,6 +2591,15 @@ packages:
   delayed-stream@1.0.0:
     resolution: {integrity: sha512-ZySD7Nf91aLB0RxL4KGrKHBXl7Eds1DAmEdcoVawXnLD7SDhpNgtuII2aAkg7a7QS41jxPSZ17p4VdGnMHk3MQ==}
     engines: {node: '>=0.4.0'}
+
+  denoise-voice-clarity@0.2.2:
+    resolution: {integrity: sha512-vrCL6zchOqQ2L0pgxlG/EM43xrGXGh+mNYUKc4PZJHW66EczVVyrHrfoCXPbQ/+SuR6nnGPGgRv+fBr4j+J3EQ==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      livekit-client: ^2.17.0
+    peerDependenciesMeta:
+      livekit-client:
+        optional: true
 
   depd@2.0.0:
     resolution: {integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==}
@@ -5280,6 +5298,8 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
+  '@sapphi-red/web-noise-suppressor@0.4.2': {}
+
   '@shikijs/core@4.7.0':
     dependencies:
       '@shikijs/primitive': 4.7.0
@@ -6143,6 +6163,8 @@ snapshots:
       robust-predicates: 3.0.3
 
   delayed-stream@1.0.0: {}
+
+  denoise-voice-clarity@0.2.2: {}
 
   depd@2.0.0: {}
 

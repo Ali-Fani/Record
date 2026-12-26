@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { loginErrorMessage } from "./const";
-import { ThemeProvider } from "./contexts/ThemeContext";
+import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 
 // NOTE: About pages
@@ -32,6 +32,16 @@ function Router() {
 //   to keep consistent foreground/background color across components
 // - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
 
+function AppShell() {
+  const { theme } = useTheme();
+  return (
+    <TooltipProvider>
+      <Toaster theme={theme} />
+      <Router />
+    </TooltipProvider>
+  );
+}
+
 function App() {
   useEffect(() => {
     const message = loginErrorMessage();
@@ -42,12 +52,9 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider
         defaultTheme="light"
-        // switchable
+        switchable
       >
-        <TooltipProvider>
-          <Toaster />
-          <Router />
-        </TooltipProvider>
+        <AppShell />
       </ThemeProvider>
     </ErrorBoundary>
   );

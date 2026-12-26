@@ -1,4 +1,4 @@
-const CACHE = "voicenote-shell-v2";
+const CACHE = "voicenote-shell-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/fonts/Vazirmatn[wght].woff2"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

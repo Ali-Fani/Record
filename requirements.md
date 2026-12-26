@@ -31,4 +31,5 @@ VoiceNote is a mobile-first single-page progressive web app for recording audio 
 - Use a locally hosted Persian-optimized font, with a system-font fallback.
 - Use a joyful, friendly, kid-appropriate visual style with rounded forms, cheerful colors, clear contrast, and simple encouraging Persian copy.
 - Place microphone processing controls in a dedicated settings dialog, separate from the main recorder screen.
+- Provide local, on-device neural background-noise suppression via DeepFilterNet3 (full-band 48 kHz WebAssembly + AudioWorklet) with a lightweight RNNoise fallback, an 85 Hz high-pass filter, and a smooth voice-proximity noise gate to suppress distant background chatter, with zero server audio uploads.
 - Let users enable or disable browser-provided background-noise suppression and echo cancellation; indicate unsupported controls and explain that effectiveness depends on the browser and microphone.

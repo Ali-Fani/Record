@@ -2,6 +2,7 @@ import { jsxLocPlugin } from "@builder.io/vite-plugin-jsx-loc";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { defineConfig, type Plugin, type ViteDevServer } from "vite";
 import { publicPlatformScript } from "./server/_core/publicConfig.ts";
@@ -168,7 +169,65 @@ function vitePluginPublicPlatformConfig(): Plugin {
   };
 }
 
-const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
+function vitePluginDeepFilterAssets(): Plugin {
+  const require = createRequire(import.meta.url);
+  const pkgDir = path.dirname(require.resolve("denoise-voice-clarity/package.json"));
+  const files = [
+    {
+      route: "/deepfilternet/voiceClarity.worklet.js",
+      outFile: "deepfilternet/voiceClarity.worklet.js",
+      sourcePath: path.join(pkgDir, "dist", "voiceClarity.worklet.js"),
+      contentType: "application/javascript; charset=utf-8",
+    },
+    {
+      route: "/deepfilternet/denoise_voice_core_bg.wasm",
+      outFile: "deepfilternet/denoise_voice_core_bg.wasm",
+      sourcePath: path.join(pkgDir, "dist", "wasm", "denoise_voice_core_bg.wasm"),
+      contentType: "application/wasm",
+    },
+  ];
+
+  return {
+    name: "voicenote-deepfilternet-assets",
+    configureServer(server) {
+      for (const asset of files) {
+        server.middlewares.use(asset.route, (req, res, next) => {
+          if (req.method !== "GET" && req.method !== "HEAD") return next();
+          if (!fs.existsSync(asset.sourcePath)) {
+            res.statusCode = 404;
+            res.end("Not found");
+            return;
+          }
+          res.setHeader("Content-Type", asset.contentType);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          if (req.method === "HEAD") {
+            res.end();
+            return;
+          }
+          fs.createReadStream(asset.sourcePath).pipe(res);
+        });
+      }
+    },
+    generateBundle() {
+      for (const asset of files) {
+        this.emitFile({
+          type: "asset",
+          fileName: asset.outFile,
+          source: fs.readFileSync(asset.sourcePath),
+        });
+      }
+    },
+  };
+}
+
+const plugins = [
+  vitePluginPublicPlatformConfig(),
+  vitePluginDeepFilterAssets(),
+  react(),
+  tailwindcss(),
+  jsxLocPlugin(),
+  vitePluginManusDebugCollector(),
+];
 
 export default defineConfig({
   plugins,
