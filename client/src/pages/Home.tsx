@@ -115,6 +115,8 @@ export default function Home() {
   const [voiceGate, setVoiceGate] = useState<VoiceGateMode>(initialAudioPrefs.voiceGate);
   const [activeEngine, setActiveEngine] = useState<NoiseEngine>("off");
   const [engineLoadState, setEngineLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [engineLoadPercent, setEngineLoadPercent] = useState<number | null>(null);
+  const [engineRetryToken, setEngineRetryToken] = useState(0);
   const [noiseReduction, setNoiseReduction] = useState(initialAudioPrefs.noiseReduction);
   const [echoCancellation, setEchoCancellation] = useState(initialAudioPrefs.echoCancellation);
   const [folderHandle, setFolderHandle] = useState<DirectoryHandleLike | null>(null);
@@ -181,15 +183,22 @@ export default function Home() {
   useEffect(() => {
     if (!neuralSupported || noiseEngine === "off") {
       setEngineLoadState("idle");
+      setEngineLoadPercent(null);
       return;
     }
     let cancelled = false;
     setEngineLoadState("loading");
-    void preloadNoiseEngineAssets(noiseEngine).then((loaded) => {
-      if (!cancelled) setEngineLoadState(loaded ? "ready" : "error");
+    setEngineLoadPercent(0);
+    void preloadNoiseEngineAssets(noiseEngine, (progress) => {
+      if (!cancelled) setEngineLoadPercent(progress.percent);
+    }).then((loaded) => {
+      if (!cancelled) {
+        setEngineLoadState(loaded ? "ready" : "error");
+        setEngineLoadPercent(loaded ? 100 : null);
+      }
     });
     return () => { cancelled = true; };
-  }, [neuralSupported, noiseEngine]);
+  }, [neuralSupported, noiseEngine, engineRetryToken]);
   useEffect(() => {
     if (!settingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -770,12 +779,22 @@ export default function Home() {
     }
     if (activeEngine === "rnnoise" && mode !== "ready") return "RNNoise فعال";
     if (noiseEngine === "deepfilternet") {
-      if (engineLoadState === "loading") return "در حال آماده‌سازی DeepFilterNet3...";
+      if (engineLoadState === "loading") {
+        const pct = engineLoadPercent && engineLoadPercent > 0 && engineLoadPercent < 100
+          ? ` (${new Intl.NumberFormat("fa-IR").format(engineLoadPercent)}٪)`
+          : "...";
+        return `در حال دانلود DeepFilterNet3${pct}`;
+      }
+      if (engineLoadState === "error") return "خطا در بارگذاری DeepFilterNet3 — تلاش مجدد";
       return voiceGate !== "off" ? "DeepFilterNet3 · Noise Gate" : "DeepFilterNet3";
     }
-    if (noiseEngine === "rnnoise") return "RNNoise";
+    if (noiseEngine === "rnnoise") {
+      if (engineLoadState === "loading") return "در حال آماده‌سازی RNNoise...";
+      if (engineLoadState === "error") return "خطا در بارگذاری RNNoise — تلاش مجدد";
+      return "RNNoise";
+    }
     return "حذف نویز هوشمند: خاموش";
-  }, [neuralSupported, activeEngine, mode, voiceGate, noiseEngine, engineLoadState]);
+  }, [neuralSupported, activeEngine, mode, voiceGate, noiseEngine, engineLoadState, engineLoadPercent]);
 
   return (
     <div className="app-shell">
@@ -869,7 +888,13 @@ export default function Home() {
                 <button
                   type="button"
                   className={`deck-filter-chip ${noiseEngine !== "off" ? "is-on" : ""}`}
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => {
+                    if (engineLoadState === "error") {
+                      setEngineRetryToken((n) => n + 1);
+                      return;
+                    }
+                    setSettingsOpen(true);
+                  }}
                   aria-label="تنظیمات حذف نویز هوشمند"
                 >
                   <Sparkles size={12} />
@@ -1070,18 +1095,22 @@ export default function Home() {
             <div className="settings-card settings-card-ai" aria-label="حذف نویز هوشمند محلی">
               <div className="settings-card-head">
                 <span className="settings-card-title"><Sparkles size={15} /> حذف نویز هوشمند</span>
-                <span className={`settings-status-badge ${activeEngine !== "off" && mode !== "ready" ? "is-live" : engineLoadState === "loading" ? "is-loading" : ""}`}>
+                <span className={`settings-status-badge ${activeEngine !== "off" && mode !== "ready" ? "is-live" : engineLoadState === "loading" || engineLoadState === "error" ? "is-loading" : ""}`}>
                   {!neuralSupported
                     ? "پشتیبانی نمی‌شود"
                     : activeEngine !== "off" && mode !== "ready"
                       ? "فعال در ضبط"
                       : engineLoadState === "loading"
-                        ? "در حال آماده‌سازی..."
-                        : noiseEngine === "off"
-                          ? "خاموش"
-                          : engineLoadState === "ready"
-                            ? "آماده · محلی"
-                            : "محلی"}
+                        ? engineLoadPercent && engineLoadPercent > 0 && engineLoadPercent < 100
+                          ? `در حال دانلود (${new Intl.NumberFormat("fa-IR").format(engineLoadPercent)}٪)`
+                          : "در حال آماده‌سازی..."
+                        : engineLoadState === "error"
+                          ? "خطا در دانلود"
+                          : noiseEngine === "off"
+                            ? "خاموش"
+                            : engineLoadState === "ready"
+                              ? "آماده · محلی"
+                              : "محلی"}
                 </span>
               </div>
 

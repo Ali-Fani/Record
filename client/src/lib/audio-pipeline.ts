@@ -2,7 +2,7 @@ import { loadRnnoise, RnnoiseWorkletNode } from "@sapphi-red/web-noise-suppresso
 import rnnoiseWorkletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
 import rnnoiseWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import rnnoiseSimdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
-import { downloadModelToCache, loadCachedModel } from "./model-store";
+import { downloadModelToCache, loadCachedModel, type DownloadProgress } from "./model-store";
 import voiceGateWorkletUrl from "./voice-gate.worklet.js?url";
 
 export const NEURAL_SAMPLE_RATE = 48000;
@@ -194,17 +194,23 @@ let cachedRnnoiseWasmPromise: Promise<ArrayBuffer> | null = null;
 const preloadedUrls = new Set<string>();
 
 /** Fetch and compile the DeepFilterNet3 WebAssembly module (reusing permanent Cache Storage). */
-export async function getDeepFilterWasmModule(): Promise<WebAssembly.Module> {
+export async function getDeepFilterWasmModule(
+  onProgress?: (progress: DownloadProgress) => void
+): Promise<WebAssembly.Module> {
   if (!cachedDeepFilterModulePromise) {
     cachedDeepFilterModulePromise = (async () => {
       const cached = await loadCachedModel("deepfilternet3");
       if (cached && isValidWasmBinary(cached)) {
+        onProgress?.({ loaded: cached.byteLength, total: cached.byteLength, percent: 100 });
         return WebAssembly.compile(cached);
       }
-      const buffer = await downloadModelToCache("deepfilternet3").catch(async () => {
+      const buffer = await downloadModelToCache("deepfilternet3", onProgress).catch(async (cacheErr) => {
+        // Fallback for restricted/mocked environments without full streaming headers
         const response = await fetch(DEEPFILTER_WASM_URL);
         if (!response.ok) {
-          throw new Error(`Failed to fetch DeepFilterNet3 WASM (${response.status})`);
+          throw cacheErr instanceof Error
+            ? cacheErr
+            : new Error(`Failed to fetch DeepFilterNet3 WASM (${response.status})`);
         }
         return response.arrayBuffer();
       });
@@ -248,14 +254,22 @@ async function warmUrl(url: string): Promise<void> {
 }
 
 /** Preload the selected neural engine + smooth voice gate assets for fast start and offline PWA use. */
-export async function preloadNoiseEngineAssets(engine: NoiseEngine): Promise<boolean> {
+export async function preloadNoiseEngineAssets(
+  engine: NoiseEngine,
+  onProgress?: (progress: DownloadProgress) => void
+): Promise<boolean> {
   if (engine === "off" || !isNeuralDenoiseSupported()) return false;
   try {
     if (engine === "deepfilternet") {
-      await Promise.all([getDeepFilterWasmModule(), warmUrl(DEEPFILTER_WORKLET_URL), warmUrl(voiceGateWorkletUrl)]);
+      await Promise.all([
+        getDeepFilterWasmModule(onProgress),
+        warmUrl(DEEPFILTER_WORKLET_URL),
+        warmUrl(voiceGateWorkletUrl),
+      ]);
       return true;
     }
     await Promise.all([getRnnoiseWasmBinary(), warmUrl(rnnoiseWorkletUrl), warmUrl(voiceGateWorkletUrl)]);
+    onProgress?.({ loaded: 1, total: 1, percent: 100 });
     return true;
   } catch {
     return false;

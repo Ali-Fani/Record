@@ -47,7 +47,16 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.includes("/api/") || url.pathname.endsWith("/sw.js")) return;
+  if (
+    url.pathname.includes("/api/") ||
+    url.pathname.endsWith("/sw.js") ||
+    url.pathname.endsWith("/denoise_voice_core_bg.wasm") ||
+    url.pathname.endsWith("/ort-wasm-simd-threaded.wasm")
+  ) {
+    // Never cache sw.js; large AI WASM binaries are managed directly in voicenote-ai-models-v1
+    // to avoid double-caching and Service Worker stream-clone stalls on tablets.
+    return;
+  }
 
   event.respondWith(
     fetch(request)

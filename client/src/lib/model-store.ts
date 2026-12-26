@@ -158,47 +158,71 @@ export async function deleteCachedModel(id: ClientModelId): Promise<void> {
   }
 }
 
+const FETCH_STALL_TIMEOUT_MS = 25_000;
+
 async function fetchWithProgress(
   url: string,
   expectedBytes: number,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<Uint8Array> {
-  const response = await fetch(url, { mode: "cors", credentials: "omit" });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} while downloading ${url}`);
-  }
-  const contentLength = Number(response.headers.get("Content-Length") || "0");
-  const total = contentLength > 0 ? contentLength : expectedBytes;
-
-  if (!response.body) {
-    const buf = new Uint8Array(await response.arrayBuffer());
-    onProgress?.({ loaded: buf.byteLength, total: buf.byteLength, percent: 100 });
-    return buf;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      loaded += value.byteLength;
-      const denom = Math.max(total, loaded, 1);
-      onProgress?.({ loaded, total: denom, percent: Math.min(99, Math.round((loaded / denom) * 100)) });
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const resetStallTimer = () => {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    if (controller) {
+      timeoutId = setTimeout(() => controller.abort(), FETCH_STALL_TIMEOUT_MS);
     }
-  }
+  };
 
-  const combined = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
+  resetStallTimer();
+  try {
+    const isCrossOrigin = /^https?:\/\//i.test(url) &&
+      (typeof window === "undefined" || !url.startsWith(window.location.origin));
+    const response = await fetch(url, {
+      mode: isCrossOrigin ? "cors" : "same-origin",
+      credentials: isCrossOrigin ? "omit" : "same-origin",
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} while downloading ${url}`);
+    }
+    const contentLength = Number(response.headers?.get?.("Content-Length") || "0");
+    const total = contentLength > 0 ? contentLength : expectedBytes;
+
+    if (!response.body) {
+      resetStallTimer();
+      const buf = new Uint8Array(await response.arrayBuffer());
+      onProgress?.({ loaded: buf.byteLength, total: buf.byteLength, percent: 100 });
+      return buf;
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+
+    while (true) {
+      resetStallTimer();
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const denom = Math.max(total, loaded, 1);
+        onProgress?.({ loaded, total: denom, percent: Math.min(99, Math.round((loaded / denom) * 100)) });
+      }
+    }
+
+    const combined = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    onProgress?.({ loaded, total: loaded, percent: 100 });
+    return combined;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
   }
-  onProgress?.({ loaded, total: loaded, percent: 100 });
-  return combined;
 }
 
 /** Also cache the same-origin ONNX Runtime WASM files in Cache Storage so ONNX models work offline. */
